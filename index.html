@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#2f6fed" />
+  <link rel="manifest" href="manifest.json" />
+  <title>Uhr lernen – Vorschule</title>
+  <style>
+    :root { --bg:#f7f7fb; --fg:#101215; --muted:#5b616b; --good:#1a7f37; --bad:#b42318; --accent:#2f6fed; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; background:var(--bg); color:var(--fg); }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 18px; display: grid; gap: 16px; grid-template-columns: 1fr; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    h1 { font-size: 20px; margin: 0; }
+    .panel { background:#fff; border-radius:14px; padding:14px; box-shadow: 0 1px 8px rgba(0,0,0,.06); }
+    .grid { display:grid; gap:16px; grid-template-columns: 1fr; }
+    @media (min-width: 860px){ .grid { grid-template-columns: 520px 1fr; } }
+
+    .clockBox { display:flex; flex-direction:column; align-items:center; gap:12px; }
+    canvas { width: 460px; max-width: 100%; height: auto; touch-action: none; }
+    .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+    .row > * { flex: 0 0 auto; }
+
+    label { font-size: 13px; color: var(--muted); }
+    select, button {
+      font-size: 15px; padding: 10px 12px; border-radius: 12px; border: 1px solid #d9dde5; background:#fff;
+    }
+    button { cursor:pointer; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.ghost { background:#fff; }
+    button:active { transform: translateY(1px); }
+
+    .task { font-size: 18px; font-weight: 700; }
+    .hint { color: var(--muted); font-size: 14px; min-height: 20px; }
+    .status { font-size: 14px; font-weight: 700; }
+    .status.good { color: var(--good); }
+    .status.bad  { color: var(--bad); }
+
+    .stickers { display:flex; flex-wrap:wrap; gap:8px; }
+    .sticker { width: 34px; height: 34px; border-radius: 12px; background: #fff7cc; border: 1px solid #f2d66f; display:grid; place-items:center; font-size: 20px; }
+    .mini { font-size: 12px; color: var(--muted); }
+    .kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono"; font-size: 12px; background:#f1f3f7; padding: 2px 6px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Uhr lernen (Vorschule)</h1>
+      <div class="row">
+        <label>Stufe:
+          <select id="level">
+            <option value="hour">Volle Stunde</option>
+            <option value="half">Halb</option>
+            <option value="quarter">Viertel</option>
+            <option value="five">5-Minuten</option>
+          </select>
+        </label>
+        <label>Sound:
+          <select id="sound">
+            <option value="on">An</option>
+            <option value="off">Aus</option>
+          </select>
+        </label>
+        <button id="newTask" class="primary">Neue Aufgabe</button>
+        <button id="reset" class="ghost">Zurücksetzen</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="panel clockBox">
+        <canvas id="clock" width="520" height="520" aria-label="Analoge Uhr"></canvas>
+        <div class="mini">Ziehe Zeiger mit dem Finger/Maus. Tipp: Minutenzeiger ist länger.</div>
+      </div>
+
+      <div class="panel">
+        <div class="task" id="taskText">Stelle ein: —</div>
+        <div class="hint" id="hintText"></div>
+        <div class="row" style="margin-top:10px;">
+          <button id="check" class="primary">Prüfen</button>
+          <button id="show" class="ghost">Zeigen</button>
+          <span class="status" id="statusText"></span>
+        </div>
+
+        <hr style="border:none;border-top:1px solid #eef0f4;margin:14px 0;">
+
+        <div class="row">
+          <div><b>Punkte:</b> <span id="score">0</span></div>
+          <div class="mini">Sticker für richtige Antworten:</div>
+        </div>
+        <div class="stickers" id="stickers" style="margin-top:10px;"></div>
+
+        <hr style="border:none;border-top:1px solid #eef0f4;margin:14px 0;">
+
+        <div class="mini">
+          Bedienung: <span class="kbd">N</span> neue Aufgabe · <span class="kbd">P</span> prüfen · <span class="kbd">Z</span> zeigen
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // Register service worker for offline use
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js').catch(()=>{}));
+  }
+
+  // ======= Utility: simple beeps (no external files) =======
+  let audioCtx = null;
+  function beep(freq=660, ms=90) {
+    if (document.getElementById('sound').value === 'off') return;
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.frequency.value = freq;
+    o.type = 'sine';
+    g.gain.value = 0.04;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start();
+    setTimeout(() => { o.stop(); }, ms);
+  }
+  function beepGood(){ beep(880,90); setTimeout(()=>beep(1320,90),100); }
+  function beepBad(){ beep(220,120); }
+
+  // ======= Clock state (angles in radians, 0 at 12 o'clock) =======
+  const canvas = document.getElementById('clock');
+  const ctx = canvas.getContext('2d');
+
+  const state = {
+    minuteAngle: 0,
+    hourAngle: 0,
+    dragging: null, // 'minute' or 'hour'
+    target: null,   // {h, m}
+    score: 0,
+    stickers: 0
+  };
+
+  const center = { x: canvas.width/2, y: canvas.height/2 };
+  const R = 230;
+
+  function normAngle(a){
+    const tau = Math.PI*2;
+    a = a % tau;
+    if (a < 0) a += tau;
+    return a;
+  }
+
+  function angleFromPoint(px, py){
+    const dx = px - center.x;
+    const dy = py - center.y;
+    let a = Math.atan2(dy, dx);
+    a = a + Math.PI/2;
+    return normAngle(a);
+  }
+
+  function snapByLevelMinutes(m, level){
+    if (level === 'hour') return 0;
+    if (level === 'half') return (m < 15 || m >= 45) ? 0 : 30;
+    if (level === 'quarter') {
+      const options = [0,15,30,45];
+      return options.reduce((best, v) => (Math.abs(v-m) < Math.abs(best-m) ? v : best), 0);
+    }
+    if (level === 'five') return Math.round(m/5)*5 % 60;
+    return m;
+  }
+
+  function setTime(h, m){
+    const minuteAngle = normAngle((m/60) * Math.PI*2);
+    const hourAngle = normAngle(((h%12)/12) * Math.PI*2 + (m/60)*(Math.PI*2)/12);
+    state.minuteAngle = minuteAngle;
+    state.hourAngle = hourAngle;
+    draw();
+  }
+
+  function getTimeFromHands(){
+    const tau = Math.PI*2;
+    let m = Math.round((state.minuteAngle / tau) * 60) % 60;
+
+    let hFloat = 12*(state.hourAngle / tau) - (m/60);
+    hFloat = (hFloat % 12 + 12) % 12;
+    let h = Math.round(hFloat) % 12;
+    if (h === 0) h = 12;
+    return { h, m };
+  }
+
+  function formatTime(h,m){
+    const mm = String(m).padStart(2,'0');
+    return `${h}:${mm}`;
+  }
+
+  function levelToPool(level){
+    if (level === 'hour') return [0];
+    if (level === 'half') return [0,30];
+    if (level === 'quarter') return [0,15,30,45];
+    if (level === 'five') { const a=[]; for (let i=0;i<60;i+=5) a.push(i); return a; }
+    return [0];
+  }
+
+  function newTask(){
+    const level = document.getElementById('level').value;
+    const h = 1 + Math.floor(Math.random()*12);
+    const pool = levelToPool(level);
+    const m = pool[Math.floor(Math.random()*pool.length)];
+    state.target = {h, m};
+    document.getElementById('taskText').textContent = `Stelle ein: ${formatTime(h,m)}`;
+    document.getElementById('statusText').textContent = '';
+    document.getElementById('hintText').textContent = 'Ziehe die Zeiger auf die richtige Zeit.';
+    const h0 = 1 + Math.floor(Math.random()*12);
+    const m0 = (Math.floor(Math.random()*12)*5) % 60;
+    setTime(h0, m0);
+  }
+
+  function giveHint(user, target){
+    if (user.m !== target.m){
+      if (target.m === 0) return 'Tipp: Für volle Stunde muss der Minutenzeiger auf die 12.';
+      if (target.m === 30) return 'Tipp: Für „halb“ muss der Minutenzeiger auf die 6.';
+      if (target.m === 15) return 'Tipp: Für „Viertel nach“ muss der Minutenzeiger auf die 3.';
+      if (target.m === 45) return 'Tipp: Für „Viertel vor“ muss der Minutenzeiger auf die 9.';
+      return 'Tipp: Schau zuerst auf den Minutenzeiger (lange Hand).';
+    }
+    if (user.h !== target.h) return 'Tipp: Der Stundenzeiger (kurze Hand) zeigt auf die Stunde – zwischen zwei Zahlen ist auch okay.';
+    return 'Fast!';
+  }
+
+  function addSticker(){
+    const stickers = document.getElementById('stickers');
+    const s = document.createElement('div');
+    s.className = 'sticker';
+    const icons = ['⭐','🌈','🐻','🍀','🎈','🚀','🧩','🏅','🐣','🍎'];
+    s.textContent = icons[state.stickers % icons.length];
+    stickers.appendChild(s);
+  }
+
+  function check(){
+    if (!state.target) return;
+    const user = getTimeFromHands();
+    const ok = (user.h === state.target.h) && (user.m === state.target.m);
+
+    const status = document.getElementById('statusText');
+    const hint = document.getElementById('hintText');
+
+    if (ok){
+      status.textContent = '✅ Richtig!';
+      status.className = 'status good';
+      hint.textContent = 'Gut. Neue Aufgabe?';
+      state.score += 1;
+      state.stickers += 1;
+      addSticker();
+      document.getElementById('score').textContent = String(state.score);
+      beepGood();
+    } else {
+      status.textContent = '❌ Noch nicht.';
+      status.className = 'status bad';
+      hint.textContent = giveHint(user, state.target);
+      beepBad();
+    }
+  }
+
+  function showAnswer(){
+    if (!state.target) return;
+    setTime(state.target.h, state.target.m);
+    const status = document.getElementById('statusText');
+    status.textContent = '👀 So sieht es aus.';
+    status.className = 'status';
+  }
+
+  function resetAll(){
+    state.score = 0;
+    state.stickers = 0;
+    document.getElementById('score').textContent = '0';
+    document.getElementById('stickers').innerHTML = '';
+    document.getElementById('taskText').textContent = 'Stelle ein: —';
+    document.getElementById('hintText').textContent = 'Drücke „Neue Aufgabe“.';
+    document.getElementById('statusText').textContent = '';
+    setTime(12,0);
+  }
+
+  function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    ctx.beginPath();
+    ctx.arc(center.x, center.y, R, 0, Math.PI*2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#1b1f2a';
+    ctx.stroke();
+
+    for (let i=0;i<60;i++){
+      const a = (i/60)*Math.PI*2 - Math.PI/2;
+      const inner = R - (i%5===0 ? 24 : 14);
+      const outer = R - 6;
+      const x1 = center.x + Math.cos(a)*inner;
+      const y1 = center.y + Math.sin(a)*inner;
+      const x2 = center.x + Math.cos(a)*outer;
+      const y2 = center.y + Math.sin(a)*outer;
+      ctx.beginPath();
+      ctx.moveTo(x1,y1);
+      ctx.lineTo(x2,y2);
+      ctx.lineWidth = (i%5===0 ? 5 : 2);
+      ctx.strokeStyle = '#2b3241';
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#101215';
+    ctx.font = '700 28px system-ui, -apple-system, Segoe UI, Roboto, Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let n=1;n<=12;n++){
+      const a = (n/12)*Math.PI*2 - Math.PI/2;
+      const r = R - 52;
+      const x = center.x + Math.cos(a)*r;
+      const y = center.y + Math.sin(a)*r;
+      ctx.fillText(String(n), x, y);
+    }
+
+    drawHand(state.hourAngle, R*0.55, 10, '#1b1f2a');
+    drawHand(state.minuteAngle, R*0.78, 7, '#2f6fed');
+
+    ctx.beginPath();
+    ctx.arc(center.x, center.y, 10, 0, Math.PI*2);
+    ctx.fillStyle = '#1b1f2a';
+    ctx.fill();
+  }
+
+  function drawHand(angle, length, width, color){
+    const a = angle - Math.PI/2;
+    const x = center.x + Math.cos(a)*length;
+    const y = center.y + Math.sin(a)*length;
+    ctx.beginPath();
+    ctx.moveTo(center.x, center.y);
+    ctx.lineTo(x,y);
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  }
+
+  function pointerPos(ev){
+    const rect = canvas.getBoundingClientRect();
+    const x = (ev.clientX - rect.left) * (canvas.width / rect.width);
+    const y = (ev.clientY - rect.top) * (canvas.height / rect.height);
+    return {x,y};
+  }
+
+  function handHitTest(px, py){
+    const aMin = state.minuteAngle - Math.PI/2;
+    const minTip = { x: center.x + Math.cos(aMin)*(R*0.78), y: center.y + Math.sin(aMin)*(R*0.78) };
+    const aHour = state.hourAngle - Math.PI/2;
+    const hourTip = { x: center.x + Math.cos(aHour)*(R*0.55), y: center.y + Math.sin(aHour)*(R*0.55) };
+
+    const dMin = Math.hypot(px-minTip.x, py-minTip.y);
+    const dHour= Math.hypot(px-hourTip.x, py-hourTip.y);
+
+    const threshold = 38;
+    if (dMin < dHour && dMin < threshold) return 'minute';
+    if (dHour < threshold) return 'hour';
+    const dCenter = Math.hypot(px-center.x, py-center.y);
+    if (dCenter < 40) return 'minute';
+    return null;
+  }
+
+  function applyAngleWithSnapping(which, angle){
+    const level = document.getElementById('level').value;
+
+    if (which === 'minute'){
+      const tau = Math.PI*2;
+      let rawM = Math.round((angle / tau) * 60) % 60;
+      rawM = (rawM + 60) % 60;
+      const m = snapByLevelMinutes(rawM, level);
+      state.minuteAngle = normAngle((m/60)*tau);
+
+      const t = getTimeFromHands();
+      setTime(t.h, m);
+      return;
+    }
+
+    if (which === 'hour'){
+      state.hourAngle = normAngle(angle);
+      draw();
+    }
+  }
+
+  canvas.addEventListener('pointerdown', (ev) => {
+    canvas.setPointerCapture(ev.pointerId);
+    const p = pointerPos(ev);
+    state.dragging = handHitTest(p.x, p.y);
+    if (state.dragging){
+      beep(520,40);
+      ev.preventDefault();
+    }
+  });
+
+  canvas.addEventListener('pointermove', (ev) => {
+    if (!state.dragging) return;
+    const p = pointerPos(ev);
+    const a = angleFromPoint(p.x, p.y);
+    applyAngleWithSnapping(state.dragging, a);
+    ev.preventDefault();
+  });
+
+  canvas.addEventListener('pointerup', (ev) => {
+    state.dragging = null;
+    ev.preventDefault();
+  });
+
+  document.getElementById('newTask').addEventListener('click', newTask);
+  document.getElementById('check').addEventListener('click', check);
+  document.getElementById('show').addEventListener('click', showAnswer);
+  document.getElementById('reset').addEventListener('click', resetAll);
+
+  document.getElementById('level').addEventListener('change', () => {
+    const t = getTimeFromHands();
+    setTime(t.h, t.m);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase();
+    if (k === 'n') newTask();
+    if (k === 'p') check();
+    if (k === 'z') showAnswer();
+  });
+
+  resetAll();
+})();
+</script>
+</body>
+</html>
